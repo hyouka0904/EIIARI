@@ -10,32 +10,36 @@ from project7.team.runtime.trt_detector import TrtYOLO11
 from .classes import DETECTOR_CLASSES
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--onnx", required=True)
-    parser.add_argument("--engine", required=True)
-    parser.add_argument("--detector", choices=sorted(DETECTOR_CLASSES), default="final")
-    args = parser.parse_args()
-    classes = DETECTOR_CLASSES[args.detector]
+def prepare_detector(onnx, engine, detector_mode="final"):
+    classes = DETECTOR_CLASSES[detector_mode]
     # The old Nano image may not have an ONNX Python wheel.
     try:
-        check_onnx(args.onnx, classes)
+        check_onnx(onnx, classes)
     except ModuleNotFoundError as error:
         if error.name != "onnx":
             raise
         print("Nano 未裝 onnx，改用 TensorRT 載入及實際推論驗證。")
-    destination = Path(args.engine)
+    destination = Path(engine)
     destination.parent.mkdir(parents=True, exist_ok=True)
     import numpy as np
     with tempfile.TemporaryDirectory(dir=str(destination.parent)) as directory:
         candidate = Path(directory) / "final.engine"
-        path = build_engine(args.onnx, candidate, fp16=True, workspace=256)
+        path = build_engine(onnx, candidate, fp16=True, workspace=256)
         detector = TrtYOLO11(path, num_classes=len(classes))
         try:
             detector.detect(np.zeros((240, 320, 3), dtype=np.uint8), .5)
         finally:
             detector.close()
         candidate.replace(destination)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--onnx", required=True)
+    parser.add_argument("--engine", required=True)
+    parser.add_argument("--detector", choices=sorted(DETECTOR_CLASSES), default="final")
+    args = parser.parse_args()
+    prepare_detector(args.onnx, args.engine, args.detector)
 
 
 if __name__ == "__main__":

@@ -64,35 +64,19 @@ python -m final.train --dataset /path/to/dataset --check-only
 python -m final.train --dataset /path/to/dataset --device 0 --epochs 30 --augment --export
 ```
 
-`--augment` 會加上旋轉與隨機方向動態模糊。先前 Project 6 的資料集與指令可照原方式使用。Final 的 `--model v4` 可用 Darknet 做比較，需提供 `--darknet` 與 `--weights`。車控預設使用 Final 八類 YOLO11 的 TensorRT 引擎，也可部署下節的隊友五類引擎。
+`--augment` 會加上旋轉與隨機方向動態模糊。先前 Project 6 的資料集與指令可照原方式使用。Final 的 `--model v4` 可用 Darknet 做比較，需提供 `--darknet` 與 `--weights`。完成匯出後，推論 Notebook 會從本機訓練結果準備車端引擎。
 
 ## JetBot 推論與車控
 
-![取送貨介面，包含相機、地圖、引擎、站點、轉向參數與取卸貨確認按鈕](doc/images/inference.png)
+![Final 車控介面，顯示模型狀態、地圖、站點與取卸貨確認](doc/images/inference.png)
 
+1. 將地圖 JSON 放在 `final/data/`。每個路口與站點設定不同的 QR 或 AprilTag。將綠區角錐前的合法分支設成左轉，紅區標為 `red`。
+2. 開啟 [Inference.ipynb](Inference.ipynb)。Notebook 會找本機已安裝的模型與 `final/runs/` 下的訓練結果，並建置尚未轉換的 TensorRT 引擎。
+3. 首次安裝私有模型時，按「載入模型」選 `Final_Obstacle_Model.onnx.gz`，建置會自動開始。成功後會保留引擎，之後開啟 Notebook 直接使用。模型已在車上時跳過這一步。
+4. 選地圖、起點、取貨點和送貨點。先架高車輪、開啟相機並確認起點標記，再勾選跑道確認並啟動。到取送貨站後按「已取貨」和「已卸貨」。
 
-1. 把訓練產出的 `best.onnx` 複製到 JetBot，在目標車上建置引擎。
+### 感知與車控
 
-   ```bash
-   python -m final.deploy --onnx /path/to/best.onnx --engine final/runs/final.engine
-   ```
+所有模型輸出進入同一個取送貨控制器。八類模型提供真偽路牌、車輛及角錐，五類模型補充角錐訊號。只有五類權重可用時，介面會顯示基本感知及缺少的辨識能力。CoordConv 已安裝時用模型目標點與白線輔助，否則由車道線估算中點。
 
-2. 用地圖編輯器建立單向路段並存到 `final/data/`。每個路口與站點設置對應的 QR 或 AprilTag。把分岔設成地圖節點，將綠區角錐前的合法分支設成左轉。紅區標為 `red`。實車要求連續辨識到足夠大的站點標記。場景照比對可在地圖編輯時使用。
-3. 開啟 [Inference.ipynb](Inference.ipynb)，選地圖、Final 八類引擎（如有）與取送貨站點。先架高車輪，確認畫面與起點標記，再勾選跑道淨空並啟動。起點標記未確認時車保持停止。
-4. 先低速校正轉向秒數。正常巡航依兩條車道線估算中點。固定角錐使用有逾時的避障，綠區需確認仍在地圖標定的轉向點才執行左轉。車輛占道或車道辨識失敗時保持停止。有效停車牌停 2 秒、平交道停 5 秒，行人減速，道路封閉鎖定停車。干擾圖卡略過，達門檻的未知路牌保持停車。
-5. 到取貨點和送貨點後分別按「已取貨」及「已卸貨」。影像、推論或瀏覽器心跳逾時會切掉馬達出力。
-
-### 整合隊友 Final ResNet v4
-
-在 JetBot 的 repo 根目錄執行。安裝入口會從 ZIP 擷取五類 ONNX、循線 manifest 和校驗照片，將五類引擎建到 `final/runs/team_v4/objects.engine`。
-
-```bash
-python -m final.team.install --bundle /path/to/final_resnet_v4.zip
-```
-
-拿到隊友另放的 `best_steering_model_xy.pth` 後，加上 `--lane-weights /path/to/best_steering_model_xy.pth`，在 JetBot 的 torch2trt 環境一起建置循線。完成後在推論 Notebook 按「重掃地圖與模型」。
-
-- 同時有兩個引擎時，八類模型處理真偽路牌、未知牌和車輛，兩顆引擎一起找角錐。一般路段的近距角錐會煞停，綠區仍按地圖左轉。兩個引擎同時運行時，若影格或推論逾時，車控會停止出力。
-- 只有隊友五類引擎時，同一個 Notebook 可以啟動五類偵測及平交道樣板輔助。介面會提示五類權重缺少真假牌、未知牌和車輛能力。
-- CoordConv 部署完整時，會自動使用模型目標點和白線輔助，並在啟動前驗證校驗照片。尚未部署時採用車道線中點。
-- 啟動前介面會檢查地圖、站點、引擎、實體相機影格及跑道確認。運行中可調前進出力、障礙門檻和轉向出力。
+低速試跑時確認角錐、平交道及道路封閉的反應。一般角錐由有逾時的避障處理，近距離堵在行車走廊時會停車。綠區須確認轉向節點才執行左轉。相機、推論或瀏覽器心跳逾時會停止馬達。

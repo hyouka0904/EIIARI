@@ -26,7 +26,6 @@ class DeliveryDrive:
         self.mission = Delivery(roads, start, pickup, dropoff)
         self.lock = threading.Lock()
         self.turn_seconds = turn_seconds
-        self.detector_mode = detector_mode
         self.classes = DETECTOR_CLASSES[detector_mode]
         self.team_lane = TeamLane(lane_folder) if lane_folder is not None else None
         self.rail = None
@@ -55,6 +54,23 @@ class DeliveryDrive:
         self.cone_bypass_edge = None
         self.marker_pending = None
         self.marker_hits = 0
+
+    @classmethod
+    def from_installed_models(cls, runs, roads, start, pickup, dropoff, **controls):
+        from . import prepare as models
+
+        primary = models.final_engine(runs)
+        obstacle = models.obstacle_engine(runs)
+        obstacle = obstacle if obstacle.is_file() else None
+        if primary is None and obstacle is None:
+            raise ValueError("請先準備 Final 模型")
+        lane = models.lane_folder(runs)
+        if not models.lane_available(runs) or not (lane / "best_steering_model_xy_trt.pth").is_file():
+            lane = None
+        return cls(primary or obstacle, roads, start, pickup, dropoff,
+                   detector_mode="final" if primary else "team",
+                   team_engine=obstacle if primary else None, lane_folder=lane,
+                   rail_fallback=primary is None, **controls)
 
     def observe(self, frame, taken):
         from .station import marker_id
@@ -172,9 +188,10 @@ class DeliveryDrive:
             self.cone_bypass_edge = edge
         bypass_turning = (edge == self.cone_bypass_edge and
                           (green_cone or (self.turn and now < self.turn_deadline)))
-        if (self.detector_mode == "team" or self.team_detector is not None) and not bypass_turning:
+        if not bypass_turning:
             from .team.cone import cone_in_path
-            if any(name == "cone" and cone_in_path(box) for name, box, _ in hazards):
+            if any(name == "cone" and box[3] >= .75 and cone_in_path(box)
+                   for name, box, _ in hazards):
                 self.mission.halted = True
                 return (0., 0.), "角錐進入行車走廊，請停車確認", True
         if edge != self.edge:
@@ -206,8 +223,6 @@ class DeliveryDrive:
             nominal_left, nominal_right, lane_status = self.lane.step(point, now)
         if lane_status != "ok":
             return (0., 0.), lane_status, False
-        if self.detector_mode == "team" or self.team_detector is not None:
-            return (nominal_left * left, nominal_right * right), sign or "循線", False
         cones = [{"class_id": 4, "box": box, "confidence": score} for name, box, score in hazards if name == "cone"]
         self.avoid.confidence, self.avoid.turn_speed = threshold, min(turning, .15)
         a, b, status = self.avoid.step(cones, taken, now, (nominal_left, nominal_right))
