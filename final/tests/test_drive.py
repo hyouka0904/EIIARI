@@ -27,6 +27,29 @@ class DriveTest(unittest.TestCase):
         return self.driver.command((now, (240, 320), marker, lane, boxes, scores, ids),
                                    now, .12, .5, .15)
 
+    def test_repeat_frame_cannot_confirm_start(self):
+        self.tick(1., "A")
+        self.assertEqual(self.tick(1., "A")[0], (0., 0.))
+        self.assertIsNone(self.driver.edge)
+        self.assertGreater(self.tick(1.1, "A")[0][0], 0)
+
+    def test_vehicle_stop_preserves_only_unfinished_turn(self):
+        self.tick(1., "A")
+        self.tick(1.1, "A", "cone")
+        for now in (1.2, 1.6):
+            self.assertEqual(self.tick(now, name="vehicle")[0], (0., 0.))
+            self.assertEqual(self.driver.turn_deadline, 0.)
+        self.assertEqual(self.tick(1.8)[1], "left")
+        self.assertAlmostEqual(self.driver.turn_deadline, 2.05)
+        self.assertEqual(self.tick(2.06)[1], "free")
+
+    def test_restart_after_vehicle_stop_ramps_from_rest(self):
+        self.tick(1., "A")
+        first = self.tick(1.1, "A")[0]
+        self.assertGreater(self.tick(1.3)[0][0], first[0])
+        self.assertEqual(self.tick(1.4, name="vehicle")[0], (0., 0.))
+        self.assertEqual(self.tick(1.5)[0], first)
+
     def test_road_closure_is_latched(self):
         self.tick(1., "A")
         self.assertGreater(self.tick(1.1, "A")[0][0], 0)
