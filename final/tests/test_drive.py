@@ -56,3 +56,25 @@ class DriveTest(unittest.TestCase):
         self.assertEqual(self.driver.mission.phase, "await_pickup")
         self.driver.confirm(True)
         self.assertGreater(self.tick(3.2, "B")[0][0], 0)
+
+    def test_teammate_model_brakes_for_cone_in_normal_segment(self):
+        roads = self.driver.mission.roads
+        roads.edges["A", "B"]["zone"] = ""
+        with patch("final.drive.TrtYOLO11") as detector:
+            self.driver = DeliveryDrive("team.engine", roads, "A", "B", "D", detector_mode="team")
+        detector.assert_called_once_with("team.engine", num_classes=5)
+        self.tick(1., "A")
+        wheels, status, fault = self.driver.command(
+            (1.1, (240, 320), "A", 320, [[130, 70, 190, 170]], [.95], [4]),
+            1.1, .12, .5, .15)
+        self.assertEqual(wheels, (0., 0.))
+        self.assertIn("角錐", status)
+        self.assertTrue(fault)
+
+    def test_team_lane_uses_normalized_target_and_stops_on_invalid_prediction(self):
+        roads = self.driver.mission.roads
+        with patch("final.drive.TrtYOLO11"), patch("final.drive.TeamLane"):
+            self.driver = DeliveryDrive("unused.engine", roads, "A", "B", "D", lane_folder="lane")
+        self.tick(1., "A", lane=((.12, -.2), 0.))
+        self.assertGreater(self.tick(1.1, "A", lane=((.12, -.2), 0.))[0][0], 0.)
+        self.assertEqual(self.tick(1.2, "A", lane=((float("nan"), -.2), 0.))[0], (0., 0.))

@@ -7,17 +7,19 @@ from project6.yolo11n.yolo.yolo_to_onnx import check_onnx
 from project7.team.runtime.build_engine import build_engine
 from project7.team.runtime.trt_detector import TrtYOLO11
 
-from .classes import OBJECTS
+from .classes import DETECTOR_CLASSES
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--onnx", required=True)
     parser.add_argument("--engine", required=True)
+    parser.add_argument("--detector", choices=sorted(DETECTOR_CLASSES), default="final")
     args = parser.parse_args()
+    classes = DETECTOR_CLASSES[args.detector]
     # The old Nano image may not have an ONNX Python wheel.
     try:
-        check_onnx(args.onnx, OBJECTS)
+        check_onnx(args.onnx, classes)
     except ModuleNotFoundError as error:
         if error.name != "onnx":
             raise
@@ -28,7 +30,7 @@ def main():
     with tempfile.TemporaryDirectory(dir=str(destination.parent)) as directory:
         candidate = Path(directory) / "final.engine"
         path = build_engine(args.onnx, candidate, fp16=True, workspace=256)
-        detector = TrtYOLO11(path, num_classes=len(OBJECTS))
+        detector = TrtYOLO11(path, num_classes=len(classes))
         try:
             detector.detect(np.zeros((240, 320, 3), dtype=np.uint8), .5)
         finally:
