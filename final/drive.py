@@ -46,6 +46,7 @@ class DeliveryDrive:
         self.turn = None
         self.remaining_turn = 0.
         self.last_capture = None
+        self.sign_clear_needed = 0
         self.cone_bypass_edge = None
         self.marker_pending = None
         self.marker_hits = 0
@@ -130,6 +131,7 @@ class DeliveryDrive:
         self.last_capture = taken
 
         signs = []
+        sign_boards = []
         cones = []
         unknown = False
         vehicle_in_path = False
@@ -137,6 +139,8 @@ class DeliveryDrive:
             if score < threshold:
                 continue
             name = OBJECTS[int(index)]
+            if name.startswith("real_") or name in ("decoy_sign", "unknown_sign"):
+                sign_boards.append(box)
             if name == "unknown_sign" and road.sign_size(box, width, "longest") >= road.SIGN_SIZE_THRESHOLD:
                 unknown = True
             if name.startswith("real_"):
@@ -225,14 +229,26 @@ class DeliveryDrive:
         if self.team_lane is None:
             self.lane.config["min_speed"] = min(.08, power)
             point = (2 * center / road.WORK_WIDTH - 1, 2 * road.LOOKAHEAD_FRACTION - 1)
-            nominal_left, nominal_right, lane_status = self.lane.step(point, now)
         else:
             # Preserve the calibrated .12/.16 ratio at low power. Equal
             # speed bounds would clamp the steering differential to zero.
             self.lane.config["min_speed"] = min(.12, .75 * power)
             from .team.guide import guide_point
             point = guide_point(self.lane, *center)
-            nominal_left, nominal_right, lane_status = self.lane.step(point, now)
+        # A board can occupy the intended path even after its traffic action
+        # has expired. Check physical clearance independently of sign tracking.
+        target_x = (point[0] + 1.) * width / 2.
+        margin = .05 * width
+        for x1, _, x2, bottom in sign_boards:
+            if bottom >= .5 * height and x1 - margin <= target_x <= x2 + margin:
+                self.sign_clear_needed = 3
+                return (0., 0.), "循跡方向有近距離路牌，保持停車", False
+        if self.sign_clear_needed:
+            self.sign_clear_needed -= 1
+            if self.sign_clear_needed:
+                return (0., 0.), "確認路牌已離開循跡方向", False
+
+        nominal_left, nominal_right, lane_status = self.lane.step(point, now)
         if lane_status != "ok":
             return (0., 0.), lane_status, False
         self.avoid.confidence, self.avoid.turn_speed = threshold, min(turning, .15)
