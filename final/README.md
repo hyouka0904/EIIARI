@@ -64,7 +64,7 @@ python -m final.train --dataset /path/to/dataset --check-only
 python -m final.train --dataset /path/to/dataset --device 0 --epochs 30 --augment --export
 ```
 
-`--augment` 會加上旋轉與隨機方向動態模糊。先前 Project 6 的資料集與指令可照原方式使用。Final 的 `--model v4` 可用 Darknet 做比較，需提供 `--darknet` 與 `--weights`。此八類標註與訓練流程用於資料驗證與後續模型開發。現行車端使用已提供的 Final 五類權重。
+`--augment` 會加上旋轉與隨機方向動態模糊。先前 Project 6 的資料集與指令可照原方式使用。Final 的 `--model v4` 可用 Darknet 做比較，需提供 `--darknet` 與 `--weights`。訓練輸出的 `best.onnx` 可直接在 JetBot 的推論 Notebook 載入。
 
 ## JetBot 推論與車控
 
@@ -72,11 +72,13 @@ python -m final.train --dataset /path/to/dataset --device 0 --epochs 30 --augmen
 
 1. 將地圖 JSON 放在 `final/data/`。每個路口與站點設定不同的 QR 或 AprilTag。將綠區角錐前的合法分支設成左轉，紅區標為 `red`。
 2. 開啟 [Inference.ipynb](Inference.ipynb)。Notebook 會載入本機 Final 模型。若已載入 ONNX 且引擎尚未建置，會自動轉成 TensorRT。
-3. 首次安裝私有模型時，按「載入模型」選 `Final_Obstacle_Model.onnx.gz`，建置會自動開始。成功後會保留引擎，之後開啟 Notebook 直接使用。模型已在車上時跳過這一步。
+3. 首次部署或換模型時，按「載入模型」選 `.onnx` 或 `.onnx.gz`。Notebook 會讀取模型內的類別順序並自動建置引擎。建置成功後才啟用新模型，下次開啟會沿用。
 4. 選地圖、起點、取貨點和送貨點。先架高車輪、開啟相機並確認起點標記，再勾選跑道確認並啟動。到取送貨站後按「已取貨」和「已卸貨」。
 
 ### 感知與車控
 
-Final 使用一顆五類偵測引擎，辨識停車、行人、平交道、道路封閉和角錐。這個權重缺少真假圖卡及車輛分類。循線使用已安裝的 CoordConv 目標點，缺少循線權重時由車道線估算中點。兩者都進入同一套取送貨車控。
+每次只載入一顆偵測引擎。五類、八類或其他子集共用同一份 Notebook 和車控。模型提供的類別決定能觸發哪些規則，介面會列出實際類別。五類權重辨識四種路牌和角錐。八類另外可提供干擾圖卡、未知牌和車輛判定。CoordConv 提供循線目標點，未部署時由車道線估算中點。
+
+新權重請匯出成含 `names` 的原始 YOLO11 ONNX，輸入固定為 `1×3×320×320`，輸出為 `1×(4+類別數)×2100`，不內建 NMS。類別可取 Final 八類的任意非空子集，順序由模型指定。PyTorch `.pt` 先匯出 ONNX 再載入。舊版部署在既有標準路徑的 TensorRT 引擎可直接使用。
 
 低速試跑時確認角錐、平交道及道路封閉的反應。一般角錐由有逾時的避障處理，近距離堵在行車走廊時會停車。綠區須確認轉向節點才執行左轉。相機、推論或瀏覽器心跳逾時會停止馬達。

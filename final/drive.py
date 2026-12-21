@@ -10,14 +10,15 @@ from project7.team.runtime.policy import AvoidancePolicy
 from project7.team.runtime.trt_detector import TrtYOLO11
 from project7.vehicle import MAX_FRAME_AGE, wheel_values
 
-from .classes import SIGNS, TEAM_OBJECTS
+from .classes import OBJECTS, TEAM_OBJECTS
+from .model_contract import canonical_labels
 from .team.lane import TeamLane
 from .mission import Delivery
 
 
 class DeliveryDrive:
     def __init__(self, engine, roads, start, pickup, dropoff, turn_seconds=.35,
-                 lane_folder=None, line_gain=.05):
+                 lane_folder=None, line_gain=.05, class_names=TEAM_OBJECTS):
         if not .1 <= turn_seconds <= .75:
             raise ValueError("轉向時間須介於 0.1 和 0.75 秒")
         if any(not node["marker"] for node in roads.nodes.values()):
@@ -35,7 +36,9 @@ class DeliveryDrive:
             self.lane = TeamSteering({"max_dt": MAX_FRAME_AGE, "kp": .12, "kd": .002,
                                       "angle_alpha": .24, "sharp_inner": .055,
                                       "line_margin": .15, "line_gain": line_gain})
-        self.detector = TrtYOLO11(engine, num_classes=len(TEAM_OBJECTS))
+        names = canonical_labels(class_names)
+        self.output_ids = np.asarray([OBJECTS.index(name) for name in names], dtype=np.int32)
+        self.detector = TrtYOLO11(engine, num_classes=len(names))
         self.avoid = AvoidancePolicy(max_age=MAX_FRAME_AGE)
         self.actions = road.reset_actions()
         self.turn_deadline = 0
@@ -49,13 +52,14 @@ class DeliveryDrive:
     def from_installed_models(cls, runs, roads, start, pickup, dropoff, **controls):
         from . import prepare as models
 
-        engine = models.obstacle_engine(runs)
-        if not engine.is_file():
+        installed = models.active_model(runs)
+        if installed is None:
             raise ValueError("請先載入 Final 模型")
+        engine, class_names = installed
         lane = models.lane_folder(runs)
         if not models.lane_available(runs) or not (lane / "best_steering_model_xy_trt.pth").is_file():
             lane = None
-        return cls(engine, roads, start, pickup, dropoff, lane_folder=lane, **controls)
+        return cls(engine, roads, start, pickup, dropoff, lane_folder=lane, class_names=class_names, **controls)
 
     def observe(self, frame, taken):
         from .station import marker_id
@@ -73,6 +77,7 @@ class DeliveryDrive:
                 center = None if tape is None else ((2 * tape / road.WORK_WIDTH - 1,
                                                      2 * road.LOOKAHEAD_FRACTION - 1), 0.)
         boxes, scores, classes = self.detector.detect(frame, .05)
+        classes = self.output_ids[classes]
         if not any(int(index) == 2 and score >= .40 for index, score in zip(classes, scores)):
             hit = self.rail.check(frame, taken)
             if hit:
@@ -103,14 +108,21 @@ class DeliveryDrive:
 
         signs = []
         cones = []
+        unknown = False
+        vehicle_in_path = False
         for box, score, index in zip(boxes, scores, classes):
             if score < threshold:
                 continue
-            name = TEAM_OBJECTS[int(index)]
-            if name in SIGNS:
+            name = OBJECTS[int(index)]
+            if name == "unknown_sign" and road.sign_size(box, width, "longest") >= road.SIGN_SIZE_THRESHOLD:
+                unknown = True
+            if name.startswith("real_"):
                 signs.append((box, (0, 2, 1, 3)[int(index)]))
-            elif name == "cone":
+            elif name in ("cone", "vehicle"):
                 x1, y1, x2, y2 = box
+                if name == "vehicle":
+                    vehicle_in_path |= y2 >= .49 * height and x2 > .38 * width and x1 < .62 * width
+                    continue
                 cones.append({"class_id": 4, "box": [x1 / width, y1 / height, x2 / width, y2 / height],
                               "confidence": score})
         sign_boxes, sign_classes = zip(*signs) if signs else ((), ())
@@ -118,8 +130,12 @@ class DeliveryDrive:
         if sign == "blocked":
             self.mission.halted = True
             return (0., 0.), "道路封閉，保持停車", True
+        if unknown:
+            return (0., 0.), "路牌真偽待確認，保持停車", False
         if sign in ("stop", "rail"):
             return (0., 0.), sign, False
+        if vehicle_in_path:
+            return (0., 0.), "車輛占用行車走廊", False
 
         if marker != self.marker_pending:
             self.marker_pending, self.marker_hits = marker, 0
