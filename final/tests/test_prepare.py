@@ -23,7 +23,7 @@ class PrepareTest(unittest.TestCase):
                 with patch.object(prepare, "prepare_detector") as build:
                     prepare.prepare(runs)
                     build.assert_called_once_with(prepare.obstacle_path(runs),
-                                                  prepare.obstacle_engine(runs), "team")
+                                                  prepare.obstacle_engine(runs))
                     prepare.obstacle_engine(runs).touch()
                     prepare.prepare(runs)
                     self.assertEqual(build.call_count, 1)
