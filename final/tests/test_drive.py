@@ -95,6 +95,28 @@ class DriveTest(unittest.TestCase):
         self.assertIn("角錐", status)
         self.assertTrue(fault)
 
+    def test_target_on_sign_stops_and_requires_three_clear_frames(self):
+        for x in (-.5, .5):
+            with patch("final.drive.TrtYOLO11"), patch("final.drive.TeamLane"):
+                driver = DeliveryDrive("unused.engine", self.driver.mission.roads, "A", "B", "D",
+                                       lane_folder="lane")
+            def run(t, boxes):
+                obs = (t, (240, 320), "A", ((x, .2), 0.), boxes,
+                       [.9] * len(boxes), [OBJECTS.index("real_pedestrian")] * len(boxes))
+                return driver.command(obs, t, .15, .5, .15)[0]
+
+            cx = 160 * (1 + x)
+            for i in range(8):
+                run(1 + .05 * i, [])
+            self.assertEqual(run(1.4, [[cx-20, 90, cx+20, 170]]), (0., 0.))
+            self.assertEqual(run(1.5, []), (0., 0.))
+            self.assertEqual(run(1.6, []), (0., 0.))
+            self.assertGreater(run(1.7, [[5, 20, 40, 90]])[0], 0.)
+
+    def test_tape_target_on_sign_stops(self):
+        self.tick(1., "A")
+        self.assertEqual(self.tick(1.1, "A", "real_pedestrian")[0], (0., 0.))
+
     def test_coordconv_keeps_steering_at_low_power(self):
         roads = self.driver.mission.roads
         for power in (.03, .08, .15, .16):
