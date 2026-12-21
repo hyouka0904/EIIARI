@@ -17,7 +17,8 @@ from .mission import Delivery
 
 class DeliveryDrive:
     def __init__(self, engine, roads, start, pickup, dropoff, turn_seconds=.35,
-                 detector_mode="final", lane_folder=None, rail_fallback=False, line_gain=.05):
+                 detector_mode="final", lane_folder=None, rail_fallback=False, line_gain=.05,
+                 team_engine=None):
         if not .1 <= turn_seconds <= .75:
             raise ValueError("轉向時間須介於 0.1 和 0.75 秒")
         if any(not node["marker"] for node in roads.nodes.values()):
@@ -40,6 +41,12 @@ class DeliveryDrive:
                                       "angle_alpha": .24, "sharp_inner": .055,
                                       "line_margin": .15, "line_gain": line_gain})
         self.detector = TrtYOLO11(engine, num_classes=len(self.classes))
+        try:
+            self.team_detector = (TrtYOLO11(team_engine, num_classes=len(TEAM_OBJECTS))
+                                  if team_engine is not None else None)
+        except Exception:
+            self.detector.close()
+            raise
         self.avoid = AvoidancePolicy(max_age=MAX_FRAME_AGE)
         self.actions = road.reset_actions()
         self.turn_deadline = 0
@@ -57,8 +64,20 @@ class DeliveryDrive:
             center = road.lane_center(road.get_average_lines(frame, "project4_tape"))
         else:
             from .team.guide import pressure
-            center = self.team_lane.predict(frame), pressure(frame, self.lane.config["line_margin"])
+            point = self.team_lane.predict(frame)
+            if np.asarray(point).shape == (2,) and np.isfinite(point).all() and np.max(np.abs(point)) <= 1.25:
+                center = point, pressure(frame, self.lane.config["line_margin"])
+            else:
+                tape = road.lane_center(road.get_average_lines(frame, "project4_tape"))
+                center = None if tape is None else ((2 * tape / road.WORK_WIDTH - 1,
+                                                     2 * road.LOOKAHEAD_FRACTION - 1), 0.)
         boxes, scores, classes = self.detector.detect(frame, .05)
+        if self.team_detector is not None:
+            team_boxes, team_scores, team_classes = self.team_detector.detect(frame, .05)
+            cones = team_classes == TEAM_OBJECTS.index("cone")
+            boxes = np.concatenate((boxes, team_boxes[cones]))
+            scores = np.concatenate((scores, team_scores[cones]))
+            classes = np.concatenate((classes, np.full(int(np.count_nonzero(cones)), self.classes.index("cone"))))
         if self.rail is not None and not any(int(index) == 2 and score >= .40
                                              for index, score in zip(classes, scores)):
             hit = self.rail.check(frame, taken)
@@ -153,7 +172,7 @@ class DeliveryDrive:
             self.cone_bypass_edge = edge
         bypass_turning = (edge == self.cone_bypass_edge and
                           (green_cone or (self.turn and now < self.turn_deadline)))
-        if self.detector_mode == "team" and not bypass_turning:
+        if (self.detector_mode == "team" or self.team_detector is not None) and not bypass_turning:
             from .team.cone import cone_in_path
             if any(name == "cone" and cone_in_path(box) for name, box, _ in hazards):
                 self.mission.halted = True
@@ -187,7 +206,7 @@ class DeliveryDrive:
             nominal_left, nominal_right, lane_status = self.lane.step(point, now)
         if lane_status != "ok":
             return (0., 0.), lane_status, False
-        if self.detector_mode == "team":
+        if self.detector_mode == "team" or self.team_detector is not None:
             return (nominal_left * left, nominal_right * right), sign or "循線", False
         cones = [{"class_id": 4, "box": box, "confidence": score} for name, box, score in hazards if name == "cone"]
         self.avoid.confidence, self.avoid.turn_speed = threshold, min(turning, .15)
@@ -197,4 +216,8 @@ class DeliveryDrive:
         return (a * left, b * right), status, bool(self.avoid.fault)
 
     def close(self):
-        self.detector.close()
+        try:
+            self.detector.close()
+        finally:
+            if self.team_detector is not None:
+                self.team_detector.close()

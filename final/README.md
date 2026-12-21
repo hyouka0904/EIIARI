@@ -28,11 +28,21 @@
 1. 先按「儲存照片」。只有已儲存的照片會進 ZIP。
 2. 按拍照區的「打包下載」。Notebook 會將目前採集目錄內各場次的照片與逐張 JSON 紀錄打成一個 ZIP，再於畫面底部顯示下載連結。
 3. 點「下載」連結，把 ZIP 存到操作 Jupyter 的電腦。JetBot 上的原始照片會保留，打好的 ZIP 也會留在 `final/data/`。
-4. 在電腦解壓縮後，依下節畫 YOLO 方框並整理資料夾。採集 JSON 記錄路況、路牌、場次、站點和選填目標點。目標點只是一個座標，路牌和障礙物仍需標註方框。
+4. 在電腦解壓縮後，到「標註與訓練」一節用 Notebook 畫 YOLO 方框。採集 JSON 記錄路況、路牌、場次、站點和選填目標點。目標點只是一個座標，路牌和障礙物仍需標註方框。
 
-## 訓練與匯出
+## 標註與訓練
 
-用 [Capture.ipynb](Capture.ipynb) 採集路況，再用 YOLO 標註工具逐框標記。以 [classes.txt](classes.txt) 的順序配置 ID。四種有效牌是停車、行人、平交道、道路封閉。《路標.docx》中的動物、玩偶與花卉圖卡歸為 `decoy_sign`。難以確認的牌用 `unknown_sign`。角錐與車輛各自標框。無物件的照片使用空白標註檔。把不同採集場次分到訓練與驗證資料夾。
+開啟 [Annotate.ipynb](Annotate.ipynb)，在「來源照片」填入已解壓的照片場次目錄，選 train 或 val，再按「匯入場次」。預設資料集是 `final/data/yolo`。既有 YOLO 資料集可直接填「資料集」並按「載入資料集」。
+
+![YOLO 標註介面](doc/images/annotate.png)
+
+1. 選類別，在圖片上點框的兩個對角。可畫多個物件。
+2. 按「儲存框」。確認照片沒有任何需要框的物件時，按「存無物件」建立空白標註。
+3. 按「下一張」。尚未儲存時先完成或捨棄修改。完成兩個切分後，在訓練 Notebook 選同一個資料集目錄。
+
+
+
+採集後逐框標記。以 [classes.txt](classes.txt) 的順序配置 ID。四種有效牌是停車、行人、平交道、道路封閉。《路標.docx》中的動物、玩偶與花卉圖卡歸為 `decoy_sign`。難以確認的牌用 `unknown_sign`。角錐與車輛各自標框。無物件的照片使用空白標註檔。把不同採集場次分到訓練與驗證資料夾。
 
 ```text
 dataset/
@@ -54,7 +64,7 @@ python -m final.train --dataset /path/to/dataset --check-only
 python -m final.train --dataset /path/to/dataset --device 0 --epochs 30 --augment --export
 ```
 
-`--augment` 會加上旋轉與隨機方向動態模糊。先前 Project 6 的資料集與指令可照原方式使用。Final 的 `--model v4` 可用 Darknet 做比較，需提供 `--darknet` 與 `--weights`。下方車控入口使用 Final 的 YOLO11 原始輸出 TensorRT 引擎。
+`--augment` 會加上旋轉與隨機方向動態模糊。先前 Project 6 的資料集與指令可照原方式使用。Final 的 `--model v4` 可用 Darknet 做比較，需提供 `--darknet` 與 `--weights`。車控預設使用 Final 八類 YOLO11 的 TensorRT 引擎，也可部署下節的隊友五類引擎。
 
 ## JetBot 推論與車控
 
@@ -68,28 +78,21 @@ python -m final.train --dataset /path/to/dataset --device 0 --epochs 30 --augmen
    ```
 
 2. 用地圖編輯器建立單向路段並存到 `final/data/`。每個路口與站點設置對應的 QR 或 AprilTag。把分岔設成地圖節點，將綠區角錐前的合法分支設成左轉。紅區標為 `red`。實車要求連續辨識到足夠大的站點標記。場景照比對可在地圖編輯時使用。
-3. 開啟 [Inference.ipynb](Inference.ipynb)，選地圖、引擎與取送貨站點。先架高車輪，確認畫面與起點標記，再勾選跑道淨空並啟動。起點標記未確認時車保持停止。
+3. 開啟 [Inference.ipynb](Inference.ipynb)，選地圖、Final 八類引擎（如有）與取送貨站點。先架高車輪，確認畫面與起點標記，再勾選跑道淨空並啟動。起點標記未確認時車保持停止。
 4. 先低速校正轉向秒數。正常巡航依兩條車道線估算中點。固定角錐使用有逾時的避障，綠區需確認仍在地圖標定的轉向點才執行左轉。車輛占道或車道辨識失敗時保持停止。有效停車牌停 2 秒、平交道停 5 秒，行人減速，道路封閉鎖定停車。干擾圖卡略過，達門檻的未知路牌保持停車。
 5. 到取貨點和送貨點後分別按「已取貨」及「已卸貨」。影像、推論或瀏覽器心跳逾時會切掉馬達出力。
 
-### 選用隊友 Final ResNet v4
+### 整合隊友 Final ResNet v4
 
-在 `Inference.ipynb` 分別選「偵測模型」與「循線」。預設是 Final 八類模型和車道線中點。你可以單獨切換任一項。切換前先停止馬達。
-
-- **隊友 v4 五類**辨識停車、行人、平交道、道路封閉和角錐。一般路段的近距角錐會鎖定停車，綠區仍以地圖上的合法左轉處理。五類模型沒有干擾圖卡、未知牌和車輛類別。需要這三類時選 Final 八類。
-- **CoordConv 循線**會用模型的目標點控制轉向，可調「白線修正」出力。開啟前會用部署包的校驗照片驗證座標輸出。
-- **平交道樣板輔助**預設關閉。勾選後，當 YOLO 沒有信心達 0.40 的平交道框時，才檢查實拍樣板。樣板命中仍須通過路牌控制門檻。
-
-從 JetBot 的 repo 根目錄部署五類引擎，然後在 Notebook 重掃模型，選「隊友 v4 五類」和該引擎。
+在 JetBot 的 repo 根目錄執行。安裝入口會從 ZIP 擷取五類 ONNX、循線 manifest 和校驗照片，將五類引擎建到 `final/runs/team_v4/objects.engine`。
 
 ```bash
-python -m final.deploy --detector team \
-  --onnx /path/to/final_resnet_v4/models/objects/best.onnx \
-  --engine final/runs/team_v4/objects.engine
+python -m final.team.install --bundle /path/to/final_resnet_v4.zip
 ```
 
-要加上 CoordConv，將隊友的 `models/lane/` 放到 `final/runs/team_v4/lane/`，保留 `manifest.json` 和整個 `sanity/`。再放入隊友另外提供的 `best_steering_model_xy.pth`，並使用 JetBot 的 torch2trt 環境轉換。完成後按「重掃地圖與模型」。
+拿到隊友另放的 `best_steering_model_xy.pth` 後，加上 `--lane-weights /path/to/best_steering_model_xy.pth`，在 JetBot 的 torch2trt 環境一起建置循線。完成後在推論 Notebook 按「重掃地圖與模型」。
 
-```bash
-python -c 'from project7.team.road_following.deploy import build_trt; print(build_trt("final/runs/team_v4/lane"))'
-```
+- 同時有兩個引擎時，八類模型處理真偽路牌、未知牌和車輛，兩顆引擎一起找角錐。一般路段的近距角錐會煞停，綠區仍按地圖左轉。兩個引擎同時運行時，若影格或推論逾時，車控會停止出力。
+- 只有隊友五類引擎時，同一個 Notebook 可以啟動五類偵測及平交道樣板輔助。介面會提示五類權重缺少真假牌、未知牌和車輛能力。
+- CoordConv 部署完整時，會自動使用模型目標點和白線輔助，並在啟動前驗證校驗照片。尚未部署時採用車道線中點。
+- 啟動前介面會檢查地圖、站點、引擎、實體相機影格及跑道確認。運行中可調前進出力、障礙門檻和轉向出力。

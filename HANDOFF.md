@@ -12,3 +12,5 @@
 | Project 6 車外訓練與車端 Notebook | [Project 6 README](project6/README.md) |
 | Project 5 訓練與標註 | [Project 5 README](project5/README.md) |
 | Project 4 訓練與部署 | [Project 4 README](project4/README.md) |
+| Final 採集、訓練、地圖、車控與部署 | [Final README](final/README.md) |
+| Final 車控入口、隊友 v4 與驗收 | [Final 開發文件](final/doc/PLAN.md#程式入口) |
