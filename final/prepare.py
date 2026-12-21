@@ -1,4 +1,4 @@
-"""Prepare the installed Final perception models in the current JetBot environment."""
+"""Import and activate one private detector on the local JetBot."""
 import argparse
 import gzip
 import hashlib
@@ -6,10 +6,11 @@ import io
 from pathlib import Path
 import tempfile
 
+from .classes import OBJECTS, TEAM_OBJECTS
 from .deploy import prepare_detector
+from .model_contract import onnx_labels, read_manifest
 
-OBSTACLE_SHA256 = "cf1f7a19017575d6def518b887781a613b595a0d1ac2cb6f5559e2b1d2498558"
-MAX_MODEL_BYTES = 16 * 1024 * 1024
+MAX_MODEL_BYTES = 64 * 1024 * 1024
 
 
 def obstacle_path(runs):
@@ -30,34 +31,63 @@ def lane_available(runs):
                ("manifest.json", "best_steering_model_xy.pth", "sanity/expected.json"))
 
 
+def active_model(runs):
+    runs = Path(runs)
+    pointer = runs / "active-detector.txt"
+    if pointer.is_file():
+        token = pointer.read_text(encoding="utf-8").strip()
+        if len(token) != 64 or any(c not in "0123456789abcdef" for c in token):
+            raise ValueError("Final 模型索引不正確")
+        engine = runs / "detectors" / token / "model.engine"
+        if not engine.is_file():
+            raise ValueError("已啟用的模型引擎找不到，請重新載入 ONNX")
+        return engine, read_manifest(engine)
+    # Compatibility for artifacts previously produced at these documented paths.
+    for engine, names in ((obstacle_engine(runs), TEAM_OBJECTS), (runs / "final.engine", OBJECTS)):
+        if engine.is_file():
+            return engine, read_manifest(engine, names)
+    return None
+
+
 def pending(runs):
-    return ((obstacle_path(runs).is_file() and not obstacle_engine(runs).is_file())
+    runs = Path(runs)
+    return ((runs / "pending-detector.onnx").is_file()
+            or (obstacle_path(runs).is_file() and active_model(runs) is None)
             or (lane_available(runs) and not (lane_folder(runs) / "best_steering_model_xy_trt.pth").is_file()))
 
 
 def import_obstacle(runs, name, content):
     if len(content) > MAX_MODEL_BYTES or not name.lower().endswith((".onnx", ".onnx.gz")):
-        raise ValueError("請選 Final 五類模型的 .onnx 或 .onnx.gz")
+        raise ValueError("請選 .onnx 或 .onnx.gz 模型")
     if name.lower().endswith(".gz"):
         with gzip.GzipFile(fileobj=io.BytesIO(content)) as compressed:
             content = compressed.read(MAX_MODEL_BYTES + 1)
-    if len(content) > MAX_MODEL_BYTES or hashlib.sha256(content).hexdigest() != OBSTACLE_SHA256:
-        raise ValueError("模型內容與 Final 五類模型校驗值不符")
-    target = obstacle_path(runs)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=str(target.parent)) as directory:
-        candidate = Path(directory) / target.name
+    if len(content) > MAX_MODEL_BYTES:
+        raise ValueError("ONNX 解壓大小超過 64 MiB")
+    onnx_labels(content)
+    runs = Path(runs)
+    runs.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=str(runs)) as directory:
+        candidate = Path(directory) / "model.onnx"
         candidate.write_bytes(content)
-        candidate.replace(target)
+        candidate.replace(runs / "pending-detector.onnx")
 
 
 def prepare(runs):
-    source = obstacle_path(runs)
-    if source.is_file() and not obstacle_engine(runs).is_file():
-        if hashlib.sha256(source.read_bytes()).hexdigest() != OBSTACLE_SHA256:
-            raise ValueError("本機五類 ONNX 的校驗值不符")
-        print("建置五類 TensorRT 引擎", flush=True)
-        prepare_detector(source, obstacle_engine(runs))
+    runs = Path(runs)
+    staged = runs / "pending-detector.onnx"
+    if staged.is_file():
+        token = hashlib.sha256(staged.read_bytes()).hexdigest()
+        target = runs / "detectors" / token / "model.engine"
+        print("建置 Final TensorRT 引擎", flush=True)
+        prepare_detector(staged, target)
+        with tempfile.TemporaryDirectory(dir=str(runs)) as directory:
+            pointer = Path(directory) / "active-detector.txt"
+            pointer.write_text(token + "\n", encoding="utf-8")
+            pointer.replace(runs / pointer.name)
+        staged.unlink()
+    elif obstacle_path(runs).is_file() and active_model(runs) is None:
+        prepare_detector(obstacle_path(runs), obstacle_engine(runs))
     folder = lane_folder(runs)
     if lane_available(runs) and not (folder / "best_steering_model_xy_trt.pth").is_file():
         from project7.team.road_following.deploy import build_trt

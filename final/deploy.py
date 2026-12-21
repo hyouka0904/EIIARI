@@ -1,5 +1,6 @@
 """Validate a Final ONNX and build a JetBot engine without moving motors."""
 import argparse
+import json
 from pathlib import Path
 import tempfile
 
@@ -7,11 +8,11 @@ from project6.yolo11n.yolo.yolo_to_onnx import check_onnx
 from project7.team.runtime.build_engine import build_engine
 from project7.team.runtime.trt_detector import TrtYOLO11
 
-from .classes import TEAM_OBJECTS
+from .model_contract import manifest_path, onnx_labels
 
 
 def prepare_detector(onnx, engine):
-    classes = TEAM_OBJECTS
+    classes = onnx_labels(Path(onnx).read_bytes())
     # The old Nano image may not have an ONNX Python wheel.
     try:
         check_onnx(onnx, classes)
@@ -30,7 +31,10 @@ def prepare_detector(onnx, engine):
             detector.detect(np.zeros((240, 320, 3), dtype=np.uint8), .5)
         finally:
             detector.close()
+        metadata = Path(directory) / "classes.json"
+        metadata.write_text(json.dumps(classes) + "\n", encoding="utf-8")
         candidate.replace(destination)
+        metadata.replace(manifest_path(destination))
 
 
 def main():

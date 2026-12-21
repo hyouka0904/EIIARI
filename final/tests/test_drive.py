@@ -3,7 +3,7 @@ import unittest
 import numpy as np
 from unittest.mock import patch
 
-from final.classes import TEAM_OBJECTS
+from final.classes import OBJECTS, TEAM_OBJECTS
 from final.drive import DeliveryDrive
 from final.mission import RoadMap
 
@@ -23,7 +23,7 @@ class DriveTest(unittest.TestCase):
     def tick(self, now, marker=None, name=None, lane=320):
         boxes = [[130, 70, 190, 170]] if name else []
         scores = [.95] if name else []
-        ids = [TEAM_OBJECTS.index(name)] if name else []
+        ids = [OBJECTS.index({"blocked": "real_blocked"}.get(name, name))] if name else []
         return self.driver.command((now, (240, 320), marker, lane, boxes, scores, ids),
                                    now, .12, .5, .15)
 
@@ -66,7 +66,7 @@ class DriveTest(unittest.TestCase):
         detector.assert_called_once_with("team.engine", num_classes=5)
         self.tick(1., "A")
         wheels, status, fault = self.driver.command(
-            (1.1, (240, 320), "A", 320, [[130, 70, 190, 195]], [.95], [4]),
+            (1.1, (240, 320), "A", 320, [[130, 70, 190, 195]], [.95], [OBJECTS.index("cone")]),
             1.1, .12, .5, .15)
         self.assertEqual(wheels, (0., 0.))
         self.assertIn("角錐", status)
@@ -80,24 +80,28 @@ class DriveTest(unittest.TestCase):
         self.assertGreater(self.tick(1.1, "A", lane=((.12, -.2), 0.))[0][0], 0.)
         self.assertEqual(self.tick(1.2, "A", lane=((float("nan"), -.2), 0.))[0], (0., 0.))
 
-    def test_installed_model_is_the_only_detector(self):
+    def test_installed_models_share_one_detector_and_class_dispatch(self):
         from pathlib import Path
         from tempfile import TemporaryDirectory
+        from final.model_contract import manifest_path
         from final.prepare import obstacle_engine
 
-        with TemporaryDirectory() as directory, patch("final.drive.TrtYOLO11") as detector:
-            model = obstacle_engine(directory)
-            model.parent.mkdir(parents=True)
-            (Path(directory) / "final.engine").touch()
-            with self.assertRaisesRegex(ValueError, "載入 Final"):
-                DeliveryDrive.from_installed_models(directory, self.driver.mission.roads, "A", "B", "D")
-            model.touch()
-            drive = DeliveryDrive.from_installed_models(directory, self.driver.mission.roads, "A", "B", "D")
-            detector.assert_called_once_with(model, num_classes=5)
-            detector.return_value.detect.return_value = (
-                np.asarray([[10, 30, 50, 90]]), np.asarray([.8]), np.asarray([4]))
-            with patch("final.station.marker_id"), patch("final.drive.road.get_average_lines"), \
-                    patch("final.drive.road.lane_center"):
-                observation = drive.observe(np.zeros((240, 320, 3), dtype=np.uint8), 1.)
-            self.assertEqual(observation[-1].tolist(), [4])
-            detector.return_value.detect.assert_called_once()
+        for legacy_name, names, expected in (
+                ("five", TEAM_OBJECTS, "cone"), ("eight", OBJECTS, "unknown_sign"),
+                ("subset", ("vehicle", "rail"), "real_rail")):
+            with self.subTest(model=legacy_name), TemporaryDirectory() as directory, patch("final.drive.TrtYOLO11") as detector:
+                runs = Path(directory)
+                engine = obstacle_engine(runs) if legacy_name == "five" else runs / "final.engine"
+                engine.parent.mkdir(parents=True, exist_ok=True)
+                engine.touch()
+                if legacy_name == "subset":
+                    manifest_path(engine).write_text('["vehicle", "rail"]')
+                drive = DeliveryDrive.from_installed_models(runs, self.driver.mission.roads, "A", "B", "D")
+                detector.assert_called_once_with(engine, num_classes=len(names))
+                detector.return_value.detect.return_value = (
+                    np.asarray([[10, 30, 50, 90]]), np.asarray([.8]), np.asarray([len(names)-1]))
+                with patch("final.station.marker_id"), patch("final.drive.road.get_average_lines"), \
+                        patch("final.drive.road.lane_center"):
+                    observation = drive.observe(np.zeros((240, 320, 3), dtype=np.uint8), 1.)
+                self.assertEqual(observation[-1].tolist(), [OBJECTS.index(expected)])
+                detector.return_value.detect.assert_called_once()

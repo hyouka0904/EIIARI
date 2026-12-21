@@ -27,11 +27,11 @@
 | 訓練與 ONNX 匯出 | [Training.ipynb](../Training.ipynb) → [train.py](../train.py)，類別 ID 定義在 [classes.py](../classes.py) |
 | 畫地圖、規劃路線與站點定位 | [editor.py](../editor.py)、[mission.py](../mission.py)、[station.py](../station.py)。實車用 QR 或 AprilTag，編輯器也可用場景參考照 |
 | 選模型、設定任務與車控 | [Inference.ipynb](../Inference.ipynb) → [drive.py](../drive.py)，共用 Project 7 的相機、馬達與心跳逾時保護 |
-| JetBot 部署 | [deploy.py](../deploy.py) 建置五類偵測引擎，[prepare.py](../prepare.py) 驗證私有模型並準備車端引擎。CoordConv 使用 [共用循線部署模組](../../project7/team/road_following/deploy.py) |
+| JetBot 部署 | [deploy.py](../deploy.py) 建置支援類別子集的偵測引擎，[prepare.py](../prepare.py) 驗證私有模型並準備車端引擎。CoordConv 使用 [共用循線部署模組](../../project7/team/road_following/deploy.py) |
 | 感知與循線模組 | [team/](../team/) 包含 CoordConv 推論、白線修正、角錐煞停與平交道樣板 |
 
 ## 驗證狀態
 
-- 車端只執行五類偵測模型。八類標註與訓練保留供後續模型開發。五類權重缺少真假牌、未知牌和車輛分類，實車驗收時須記錄這個限制。
+- 車端每次只執行一顆偵測引擎。部署時讀取 ONNX 的有序類別，映射到共用的八類規則。舊五類及舊八類原地相容，新模型可使用同一規格的任意非空類別子集。五類權重缺少真假牌、未知牌和車輛分類。
 - 已用 ONNX Runtime 驗證五類模型的推論與解碼，也有回歸測試覆蓋近距離角錐煞停和無效循線預測停車。
 - CoordConv 需部署包的原始權重、manifest、校驗照片及目標 JetBot 產出的 TensorRT 權重。仍待驗證實車轉換、循線、綠區左轉、紅區停車和圖卡誤觸發。
