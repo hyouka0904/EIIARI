@@ -30,24 +30,8 @@ def lane_available(runs):
                ("manifest.json", "best_steering_model_xy.pth", "sanity/expected.json"))
 
 
-def final_engine(runs):
-    runs = Path(runs)
-    canonical = runs / "final.engine"
-    if canonical.is_file():
-        return canonical
-    engines = [p for p in runs.rglob("*.engine") if "team_v4" not in p.relative_to(runs).parts]
-    return max(engines, key=lambda p: (p.stat().st_mtime, str(p))) if engines else None
-
-
-def final_source(runs):
-    runs = Path(runs)
-    models = [p for p in runs.rglob("best.onnx") if "team_v4" not in p.relative_to(runs).parts]
-    return max(models, key=lambda p: (p.stat().st_mtime, str(p))) if models else None
-
-
 def pending(runs):
     return ((obstacle_path(runs).is_file() and not obstacle_engine(runs).is_file())
-            or (final_engine(runs) is None and final_source(runs) is not None)
             or (lane_available(runs) and not (lane_folder(runs) / "best_steering_model_xy_trt.pth").is_file()))
 
 
@@ -73,11 +57,7 @@ def prepare(runs):
         if hashlib.sha256(source.read_bytes()).hexdigest() != OBSTACLE_SHA256:
             raise ValueError("本機五類 ONNX 的校驗值不符")
         print("建置五類 TensorRT 引擎", flush=True)
-        prepare_detector(source, obstacle_engine(runs), "team")
-    source = final_source(runs)
-    if final_engine(runs) is None and source is not None:
-        print("建置八類 TensorRT 引擎", flush=True)
-        prepare_detector(source, source.with_suffix(".engine"), "final")
+        prepare_detector(source, obstacle_engine(runs))
     folder = lane_folder(runs)
     if lane_available(runs) and not (folder / "best_steering_model_xy_trt.pth").is_file():
         from project7.team.road_following.deploy import build_trt

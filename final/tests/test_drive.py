@@ -3,7 +3,7 @@ import unittest
 import numpy as np
 from unittest.mock import patch
 
-from final.classes import OBJECTS
+from final.classes import TEAM_OBJECTS
 from final.drive import DeliveryDrive
 from final.mission import RoadMap
 
@@ -23,16 +23,15 @@ class DriveTest(unittest.TestCase):
     def tick(self, now, marker=None, name=None, lane=320):
         boxes = [[130, 70, 190, 170]] if name else []
         scores = [.95] if name else []
-        ids = [OBJECTS.index(name)] if name else []
+        ids = [TEAM_OBJECTS.index(name)] if name else []
         return self.driver.command((now, (240, 320), marker, lane, boxes, scores, ids),
                                    now, .12, .5, .15)
 
-    def test_decoy_ignored_real_closure_is_latched(self):
+    def test_road_closure_is_latched(self):
         self.tick(1., "A")
-        self.assertGreater(self.tick(1.1, "A", "decoy_sign")[0][0], 0)
-        self.assertEqual(self.tick(1.2, "A", "unknown_sign")[0], (0., 0.))
-        self.assertTrue(self.tick(1.3, "A", "real_blocked")[2])
-        self.assertTrue(self.tick(1.4)[2])
+        self.assertGreater(self.tick(1.1, "A")[0][0], 0)
+        self.assertTrue(self.tick(1.2, "A", "blocked")[2])
+        self.assertTrue(self.tick(1.3)[2])
 
     def test_next_marker_cannot_skip_start_localization(self):
         self.tick(1., "B")
@@ -63,7 +62,7 @@ class DriveTest(unittest.TestCase):
         roads = self.driver.mission.roads
         roads.edges["A", "B"]["zone"] = ""
         with patch("final.drive.TrtYOLO11") as detector:
-            self.driver = DeliveryDrive("team.engine", roads, "A", "B", "D", detector_mode="team")
+            self.driver = DeliveryDrive("team.engine", roads, "A", "B", "D")
         detector.assert_called_once_with("team.engine", num_classes=5)
         self.tick(1., "A")
         wheels, status, fault = self.driver.command(
@@ -81,17 +80,24 @@ class DriveTest(unittest.TestCase):
         self.assertGreater(self.tick(1.1, "A", lane=((.12, -.2), 0.))[0][0], 0.)
         self.assertEqual(self.tick(1.2, "A", lane=((float("nan"), -.2), 0.))[0], (0., 0.))
 
-    def test_integrated_observation_keeps_only_teammate_cones(self):
-        roads = self.driver.mission.roads
-        primary = (np.asarray([[10, 30, 50, 90]]), np.asarray([.8]), np.asarray([4]))
-        auxiliary = (np.asarray([[10, 30, 55, 90], [100, 70, 200, 170]]),
-                     np.asarray([.9, .95]), np.asarray([0, 4]))
-        with patch("final.drive.TrtYOLO11") as detector:
-            detector.return_value.detect.return_value = primary
-            self.driver = DeliveryDrive("final.engine", roads, "A", "B", "D", team_engine="team.engine")
-            detector.return_value.detect.side_effect = [primary, auxiliary]
+    def test_installed_model_is_the_only_detector(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from final.prepare import obstacle_engine
+
+        with TemporaryDirectory() as directory, patch("final.drive.TrtYOLO11") as detector:
+            model = obstacle_engine(directory)
+            model.parent.mkdir(parents=True)
+            (Path(directory) / "final.engine").touch()
+            with self.assertRaisesRegex(ValueError, "載入 Final"):
+                DeliveryDrive.from_installed_models(directory, self.driver.mission.roads, "A", "B", "D")
+            model.touch()
+            drive = DeliveryDrive.from_installed_models(directory, self.driver.mission.roads, "A", "B", "D")
+            detector.assert_called_once_with(model, num_classes=5)
+            detector.return_value.detect.return_value = (
+                np.asarray([[10, 30, 50, 90]]), np.asarray([.8]), np.asarray([4]))
             with patch("final.station.marker_id"), patch("final.drive.road.get_average_lines"), \
                     patch("final.drive.road.lane_center"):
-                observation = self.driver.observe(np.zeros((240, 320, 3), dtype=np.uint8), 1.)
-        self.assertEqual(observation[-1].tolist(), [4, 5])
-        self.assertEqual([c.kwargs["num_classes"] for c in detector.call_args_list], [8, 5])
+                observation = drive.observe(np.zeros((240, 320, 3), dtype=np.uint8), 1.)
+            self.assertEqual(observation[-1].tolist(), [4])
+            detector.return_value.detect.assert_called_once()

@@ -7,11 +7,11 @@ from project6.yolo11n.yolo.yolo_to_onnx import check_onnx
 from project7.team.runtime.build_engine import build_engine
 from project7.team.runtime.trt_detector import TrtYOLO11
 
-from .classes import DETECTOR_CLASSES
+from .classes import TEAM_OBJECTS
 
 
-def prepare_detector(onnx, engine, detector_mode="final"):
-    classes = DETECTOR_CLASSES[detector_mode]
+def prepare_detector(onnx, engine):
+    classes = TEAM_OBJECTS
     # The old Nano image may not have an ONNX Python wheel.
     try:
         check_onnx(onnx, classes)
@@ -37,9 +37,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--onnx", required=True)
     parser.add_argument("--engine", required=True)
-    parser.add_argument("--detector", choices=sorted(DETECTOR_CLASSES), default="final")
     args = parser.parse_args()
-    prepare_detector(args.onnx, args.engine, args.detector)
+    prepare_detector(args.onnx, args.engine)
 
 
 if __name__ == "__main__":
