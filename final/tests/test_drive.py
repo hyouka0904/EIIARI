@@ -132,6 +132,22 @@ class DriveTest(unittest.TestCase):
                 self.assertAlmostEqual(max(wheels), power)
                 self.assertAlmostEqual(min(wheels), .75 * power)
 
+    def test_lane_geometry_constrains_model_before_motor_control(self):
+        with patch("final.drive.TrtYOLO11"), patch("final.drive.TeamLane"):
+            driver = DeliveryDrive("unused.engine", self.driver.mission.roads, "A", "B", "D",
+                                   lane_folder="lane")
+        driver.team_lane.predict.return_value = (.9, 0.)
+        driver.detector.detect.return_value = (np.empty((0, 4)), np.array([]), np.array([], int))
+        lines = [(64, 480, 192, 240), (576, 480, 448, 240)]
+        frame = np.zeros((240, 320, 3), np.uint8)
+        with patch("final.station.marker_id", return_value="A"), patch.object(driver.rail, "check", return_value=None), \
+                patch("final.drive.road.get_average_lines", return_value=lines), \
+                patch.object(driver.lane, "step", wraps=driver.lane.step) as step:
+            for t in (1., 1.1):
+                driver.command(driver.observe(frame, t), t, .15, .5, .15)
+            self.assertAlmostEqual(step.call_args[0][0][0], .256)
+            self.assertEqual(driver.lane_preview[1], (.9, 0.))
+
     def test_team_lane_uses_normalized_target_and_stops_on_invalid_prediction(self):
         roads = self.driver.mission.roads
         with patch("final.drive.TrtYOLO11"), patch("final.drive.TeamLane"):

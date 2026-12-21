@@ -66,6 +66,22 @@ python -m final.train --dataset /path/to/dataset --device 0 --epochs 30 --augmen
 
 `--augment` 會加上旋轉與隨機方向動態模糊。先前 Project 6 的資料集與指令可照原方式使用。Final 的 `--model v4` 可用 Darknet 做比較，需提供 `--darknet` 與 `--weights`。訓練輸出的 `best.onnx` 可直接在 JetBot 的推論 Notebook 載入。
 
+## 重訓循線模型
+
+1. 在 Capture 固定車身與相機，點選前方車道中心。勾「連拍」在儲存後半秒定格下一張，每張仍需確認儲存。「同場次沿用上次目標點」適合固定車身、只移動路牌。車身移動時關閉沿用並重新標點。
+2. 將不同場次解壓至 `final/data/lane/train/`、`final/data/lane/val/`，另留獨立 `test/`。支援相鄰 JSON 的 target 或 `xy_像素X_像素Y_編號.jpg`。未標點會跳過。舊資料沒有場次時需手動分組。
+3. 在電腦或 Colab 開啟 [Training.ipynb](Training.ipynb) 第二區，選 lane 根目錄，檢查資料再訓練。預設下載 ImageNet 初始權重。離線可勾隨機初始化。增強會同步旋轉、翻轉座標，改變亮度與對比，加入動態模糊，並對路旁合成紅牌或遮蔽紅色候選區前後的預測施加一致性損失。
+4. 用 [Evaluation.ipynb](Evaluation.ipynb) 選 test 與解壓後的權重目錄，對照新舊 CoordConv 權重。平均及 P95 誤差、合成加牌偏移均以 224×224 像素計，越低越好。安全區比例只統計能定位雙側線的照片。另用相同實車路段比較轉向抖動、偏離和碰撞次數。
+5. 下載訓練 ZIP，含權重、校驗圖與指標。停止車控，將 JetBot 的 `final/runs/team_v4/lane/` 舊目錄改名備份，解壓至新的同名空目錄，確認 manifest.json 在該層。重新執行 Inference，建置本機 TensorRT。青圈為原始點，黃圈為循線點，綠線為可信邊界內縮各 18% 的區間。無可靠雙線時保留原循線及路牌停車保護。
+
+從 repo 根目錄執行等效 CLI，輸出目錄與 ZIP 必須是新名稱。
+
+```bash
+python -m final.train_lane --dataset final/data/lane --check-only
+python -m final.train_lane --dataset final/data/lane --device 0 --augment --output final/runs/lane01
+python -m final.train_lane --dataset final/data/lane/test --evaluate final/runs/lane01
+```
+
 ## JetBot 推論與車控
 
 ![Final 車控介面，顯示模型狀態、地圖、站點與取卸貨確認](doc/images/inference.png)

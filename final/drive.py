@@ -46,6 +46,7 @@ class DeliveryDrive:
         self.turn = None
         self.remaining_turn = 0.
         self.last_capture = None
+        self.lane_preview = None
         self.sign_clear_needed = 0
         self.cone_bypass_edge = None
         self.marker_pending = None
@@ -72,17 +73,28 @@ class DeliveryDrive:
         from .station import marker_id
 
         marker = marker_id(frame, min_fraction=.12)
+        from .lane_guard import bounds
+        lines = road.get_average_lines(frame, "project4_tape")
+        raw = final = limits = None
         if self.team_lane is None:
-            center = road.lane_center(road.get_average_lines(frame, "project4_tape"))
+            center = road.lane_center(lines)
+            if center is not None:
+                final = (2 * center / road.WORK_WIDTH - 1, 2 * road.LOOKAHEAD_FRACTION - 1)
         else:
-            from .team.guide import pressure
+            from .team.guide import pressure, guide_point
             point = self.team_lane.predict(frame)
             if np.asarray(point).shape == (2,) and np.isfinite(point).all() and np.max(np.abs(point)) <= 1.25:
-                center = point, pressure(frame, self.lane.config["line_margin"])
+                raw = tuple(point)
+                final = guide_point(self.lane, raw, pressure(frame, self.lane.config["line_margin"]))
+                limits = bounds(lines, (final[1] + 1) / 2)
+                if limits:
+                    final = (float(np.clip(final[0], *limits)), final[1])
             else:
-                tape = road.lane_center(road.get_average_lines(frame, "project4_tape"))
-                center = None if tape is None else ((2 * tape / road.WORK_WIDTH - 1,
-                                                     2 * road.LOOKAHEAD_FRACTION - 1), 0.)
+                tape = road.lane_center(lines)
+                if tape is not None:
+                    final = (2 * tape / road.WORK_WIDTH - 1, 2 * road.LOOKAHEAD_FRACTION - 1)
+            center = None if final is None else (final, 0.)
+        self.lane_preview = frame, raw, final, limits
         boxes, scores, classes = self.detector.detect(frame, .05)
         classes = self.output_ids[classes]
         if not any(int(index) == 2 and score >= .40 for index, score in zip(classes, scores)):
@@ -233,8 +245,7 @@ class DeliveryDrive:
             # Preserve the calibrated .12/.16 ratio at low power. Equal
             # speed bounds would clamp the steering differential to zero.
             self.lane.config["min_speed"] = min(.12, .75 * power)
-            from .team.guide import guide_point
-            point = guide_point(self.lane, *center)
+            point, _ = center
         # A board can occupy the intended path even after its traffic action
         # has expired. Check physical clearance independently of sign tracking.
         target_x = (point[0] + 1.) * width / 2.
