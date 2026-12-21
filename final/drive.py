@@ -222,11 +222,14 @@ class DeliveryDrive:
         if center is None or (self.team_lane is None and not math.isfinite(center)):
             return (0., 0.), "未取得車道，保持停車", False
         self.lane.config["max_speed"] = power
-        self.lane.config["min_speed"] = min(.08, power)
         if self.team_lane is None:
+            self.lane.config["min_speed"] = min(.08, power)
             point = (2 * center / road.WORK_WIDTH - 1, 2 * road.LOOKAHEAD_FRACTION - 1)
             nominal_left, nominal_right, lane_status = self.lane.step(point, now)
         else:
+            # Preserve the calibrated .12/.16 ratio at low power. Equal
+            # speed bounds would clamp the steering differential to zero.
+            self.lane.config["min_speed"] = min(.12, .75 * power)
             from .team.guide import guide_point
             point = guide_point(self.lane, *center)
             nominal_left, nominal_right, lane_status = self.lane.step(point, now)

@@ -95,6 +95,21 @@ class DriveTest(unittest.TestCase):
         self.assertIn("角錐", status)
         self.assertTrue(fault)
 
+    def test_coordconv_keeps_steering_at_low_power(self):
+        roads = self.driver.mission.roads
+        for power in (.03, .08, .15, .16):
+            for x in (-.3, .3):
+                with patch("final.drive.TrtYOLO11"), patch("final.drive.TeamLane"):
+                    driver = DeliveryDrive("unused.engine", roads, "A", "B", "D", lane_folder="lane")
+                for i in range(20):
+                    now = i * .05
+                    observation = (now, (240, 320), "A", ((x, .2), 0.), [], [], [])
+                    wheels, status, fault = driver.command(observation, now, power, .5, .15)
+                self.assertFalse(fault, status)
+                self.assertGreater((wheels[0] - wheels[1]) * x, 0)
+                self.assertAlmostEqual(max(wheels), power)
+                self.assertAlmostEqual(min(wheels), .75 * power)
+
     def test_team_lane_uses_normalized_target_and_stops_on_invalid_prediction(self):
         roads = self.driver.mission.roads
         with patch("final.drive.TrtYOLO11"), patch("final.drive.TeamLane"):
