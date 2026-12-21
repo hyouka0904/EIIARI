@@ -44,6 +44,8 @@ class DeliveryDrive:
         self.turn_deadline = 0
         self.edge = self.edge_started = None
         self.turn = None
+        self.remaining_turn = 0.
+        self.last_capture = None
         self.cone_bypass_edge = None
         self.marker_pending = None
         self.marker_hits = 0
@@ -101,7 +103,20 @@ class DeliveryDrive:
 
     def command(self, observation, now, power, threshold, turning):
         with self.lock:
-            return self._command(observation, now, power, threshold, turning)
+            # Only count time during which the motors were commanded to turn.
+            if self.remaining_turn:
+                self.turn_deadline = now + self.remaining_turn
+                self.remaining_turn = 0.
+            wheels, status, fault = self._command(observation, now, power, threshold, turning)
+            if wheels == (0., 0.):
+                self.lane.reset()
+                if self.turn and not fault:
+                    self.remaining_turn = max(0., self.turn_deadline - now)
+                self.turn_deadline = 0.
+            elif self.avoid.turn:
+                # The lane controller did not drive the wheels during avoidance.
+                self.lane.reset()
+            return wheels, status, fault
 
     def _command(self, observation, now, power, threshold, turning):
         taken, (height, width), marker, center, boxes, scores, classes = observation
@@ -109,6 +124,10 @@ class DeliveryDrive:
             return (0., 0.), "相機或推論逾時", True
         if self.mission.halted:
             return (0., 0.), "道路封閉或任務已停止", True
+
+        if self.last_capture is not None and taken <= self.last_capture:
+            return (0., 0.), "等待新影格", False
+        self.last_capture = taken
 
         signs = []
         cones = []
@@ -159,7 +178,7 @@ class DeliveryDrive:
         if mission.phase in ("await_pickup", "await_dropoff"):
             self.edge = None
             self.turn_deadline = 0
-            self.lane.reset()
+            self.turn = None
             return (0., 0.), mission.phase, False
 
         edge = tuple(mission.route[:2])
@@ -201,7 +220,6 @@ class DeliveryDrive:
             return wheel_values(self.turn, min(turning, .15) * factor, 0), self.turn, False
         self.turn, self.turn_deadline = None, 0
         if center is None or (self.team_lane is None and not math.isfinite(center)):
-            self.lane.reset()
             return (0., 0.), "未取得車道，保持停車", False
         self.lane.config["max_speed"] = power
         self.lane.config["min_speed"] = min(.08, power)
