@@ -18,8 +18,20 @@
 
 基準使用 ResNet-18、YOLOv4、YOLO11。可比較 MobileNetV2 的障礙分類與 YOLOX-Nano 的路牌／角錐偵測。投影片允許其他模型在報告證明改善行車後額外加分，最高 10 分。比較同一路線的完成率、誤觸發、漏辨、壓線、時間及 JetBot 推論延遲。[MobileNetV2 論文](https://arxiv.org/abs/1801.04381) · [權重](https://download.pytorch.org/models/mobilenet_v2-b0353104.pth) · [YOLOX 論文](https://arxiv.org/abs/2107.08430) · [官方模型](https://github.com/Megvii-BaseDetection/YOLOX/tree/main/demo/ONNXRuntime)
 
-## 程式與後續驗證
+## 程式入口
 
-- [採集 Notebook](../Capture.ipynb) 呼叫 [照片與 ZIP 儲存](../capture.py)。可用模擬相機驗證操作。
-- [地圖與模擬器](../editor.py) 用 [任務核心](../mission.py) 表示單向路段、區域、左轉與停車，並在取送貨站等待操作員確認。CLI 和地圖共用相同核心。[站點圖片辨識](../station.py) 支援 QR、AprilTag、場景參考照。
-- [訓練 CLI](../train.py) 共用 Project 6 的 YOLO 管線。[車控](../drive.py) 共用 Project 7 的相機、馬達與心跳逾時保護。下一步是確認正式取送貨站、採集不同場次並標框、訓練和轉換，再於封閉場地驗證循線、綠區左轉、紅區停車與圖卡誤觸發。
+| 工作 | 入口 |
+|---|---|
+| 採集、目標點與 ZIP | [Capture.ipynb](../Capture.ipynb) → [capture.py](../capture.py) |
+| YOLO 標註 | [Annotate.ipynb](../Annotate.ipynb) → [annotation.py](../annotation.py) |
+| 訓練與 ONNX 匯出 | [Training.ipynb](../Training.ipynb) → [train.py](../train.py)，類別 ID 定義在 [classes.py](../classes.py) |
+| 畫地圖、規劃路線與站點定位 | [editor.py](../editor.py)、[mission.py](../mission.py)、[station.py](../station.py)。實車用 QR 或 AprilTag，編輯器也可用場景參考照 |
+| 選模型、設定任務與車控 | [Inference.ipynb](../Inference.ipynb) → [drive.py](../drive.py)，共用 Project 7 的相機、馬達與心跳逾時保護 |
+| JetBot 部署 | [deploy.py](../deploy.py) 建置五類或八類偵測引擎，[team/install.py](../team/install.py) 從隊友 ZIP 部署。隊友 CoordConv 使用 [共用循線部署模組](../../project7/team/road_following/deploy.py) |
+| 隊友 v4 車控 | [team/](../team/) 包含 CoordConv 推論、白線修正、角錐煞停與平交道樣板 |
+
+## 驗證狀態
+
+- 雙模型時八類保留完整路牌與車輛判定，五類補充角錐。單獨五類時，介面會提示缺少真假牌、未知牌和車輛分類。共用取送貨、綠區左轉與紅區停車流程。
+- 已用 ONNX Runtime 驗證隊友五類模型的推論與解碼，也有回歸測試覆蓋一般路段角錐煞停和無效循線預測停車。
+- CoordConv 需部署包的原始權重、manifest、校驗照片及目標 JetBot 產出的 TensorRT 權重。仍待驗證實車轉換、循線、綠區左轉、紅區停車和圖卡誤觸發。

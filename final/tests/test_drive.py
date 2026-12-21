@@ -1,4 +1,6 @@
 import unittest
+
+import numpy as np
 from unittest.mock import patch
 
 from final.classes import OBJECTS
@@ -78,3 +80,18 @@ class DriveTest(unittest.TestCase):
         self.tick(1., "A", lane=((.12, -.2), 0.))
         self.assertGreater(self.tick(1.1, "A", lane=((.12, -.2), 0.))[0][0], 0.)
         self.assertEqual(self.tick(1.2, "A", lane=((float("nan"), -.2), 0.))[0], (0., 0.))
+
+    def test_integrated_observation_keeps_only_teammate_cones(self):
+        roads = self.driver.mission.roads
+        primary = (np.asarray([[10, 30, 50, 90]]), np.asarray([.8]), np.asarray([4]))
+        auxiliary = (np.asarray([[10, 30, 55, 90], [100, 70, 200, 170]]),
+                     np.asarray([.9, .95]), np.asarray([0, 4]))
+        with patch("final.drive.TrtYOLO11") as detector:
+            detector.return_value.detect.return_value = primary
+            self.driver = DeliveryDrive("final.engine", roads, "A", "B", "D", team_engine="team.engine")
+            detector.return_value.detect.side_effect = [primary, auxiliary]
+            with patch("final.station.marker_id"), patch("final.drive.road.get_average_lines"), \
+                    patch("final.drive.road.lane_center"):
+                observation = self.driver.observe(np.zeros((240, 320, 3), dtype=np.uint8), 1.)
+        self.assertEqual(observation[-1].tolist(), [4, 5])
+        self.assertEqual([c.kwargs["num_classes"] for c in detector.call_args_list], [8, 5])
