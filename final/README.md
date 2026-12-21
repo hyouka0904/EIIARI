@@ -26,7 +26,7 @@
 ### 打包下載
 
 1. 先按「儲存照片」。只有已儲存的照片會進 ZIP。
-2. 按拍照區的「打包下載」。Notebook 會將目前採集目錄內各場次的照片與逐張 JSON 紀錄打成一個 ZIP，再於畫面底部顯示下載連結。
+2. 選「下載場次」後按「打包下載」。Notebook 會將該場次的照片與逐張 JSON 紀錄打成 ZIP。要做 train／val 切分時，分別下載不同場次。若選「所有場次」，ZIP 會包含所有已儲存的照片。
 3. 點「下載」連結，把 ZIP 存到操作 Jupyter 的電腦。JetBot 上的原始照片會保留，打好的 ZIP 也會留在 `final/data/`。
 4. 在電腦解壓縮後，到「標註與訓練」一節用 Notebook 畫 YOLO 方框。採集 JSON 記錄路況、路牌、場次、站點和選填目標點。目標點只是一個座標，路牌和障礙物仍需標註方框。
 
@@ -53,7 +53,7 @@ dataset/
   labels/val/
 ```
 
-在電腦或 Colab 開 [Training.ipynb](Training.ipynb)。選擇已解壓的 YOLO 資料集根目錄，選裝置和輪數。先按「檢查資料」，確認通過後按「訓練並匯出 ONNX」。訓練結果位於 `final/runs/<訓練名稱>/`。
+在電腦或 Colab 開 [Training.ipynb](Training.ipynb)。選擇已解壓的 YOLO 資料集根目錄，選裝置和輪數。先按「檢查資料」，確認通過後按「訓練並匯出 ONNX」。訓練與驗證都要有方框標註，兩邊重複的照片會被擋下。訓練結果位於 `final/runs/<訓練名稱>/`。
 
 ![訓練介面，包含資料集、裝置、輪數、資料增強與匯出按鈕](doc/images/training.png)
 
@@ -73,7 +73,7 @@ python -m final.train --dataset /path/to/dataset --device 0 --epochs 30 --augmen
 1. 將地圖 JSON 放在 `final/data/`。每個路口與站點設定不同的 QR 或 AprilTag。將綠區角錐前的合法分支設成左轉，紅區標為 `red`。
 2. 開啟 [Inference.ipynb](Inference.ipynb)。Notebook 會載入本機 Final 模型。若已載入 ONNX 且引擎尚未建置，會自動轉成 TensorRT。
 3. 首次部署或換模型時，按「載入模型」選 `.onnx` 或 `.onnx.gz`。Notebook 會讀取模型內的類別順序並自動建置引擎。建置成功後才啟用新模型，下次開啟會沿用。
-4. 選地圖、起點、取貨點和送貨點。先架高車輪、開啟相機並確認起點標記，再勾選跑道確認並啟動。到取送貨站後按「已取貨」和「已卸貨」。
+4. 選地圖、起點、取貨點和送貨點。先架高車輪、開啟相機並確認起點標記，再勾選跑道確認並啟動。Notebook 會先暖機並以最新影格確認起點標記，通過才啟動馬達。到取送貨站後按「已取貨」和「已卸貨」。
 
 ### 感知與車控
 

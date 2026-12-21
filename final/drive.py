@@ -61,6 +61,10 @@ class DeliveryDrive:
             lane = None
         return cls(engine, roads, start, pickup, dropoff, lane_folder=lane, class_names=class_names, **controls)
 
+    def warmup(self, frame):
+        """Initialize the model on an image without issuing a motor command."""
+        self.detector.detect(frame, .5)
+
     def observe(self, frame, taken):
         from .station import marker_id
 

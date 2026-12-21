@@ -52,10 +52,11 @@ def samples(root):
                 yield label, image, metadata
 
 
-def pack(root, destination):
+def pack(root, destination, session=None):
     root = Path(root)
     destination = Path(destination)
-    rows = list(samples(root))
+    rows = [(label, image, meta) for label, image, meta in samples(root)
+            if session is None or json.loads(meta.read_text(encoding="utf-8"))["session"] == session]
     if not rows:
         raise ValueError("請先採集照片")
     destination.parent.mkdir(parents=True, exist_ok=True)
