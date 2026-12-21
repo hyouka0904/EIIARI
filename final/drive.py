@@ -10,12 +10,14 @@ from project7.team.runtime.policy import AvoidancePolicy
 from project7.team.runtime.trt_detector import TrtYOLO11
 from project7.vehicle import MAX_FRAME_AGE, wheel_values
 
-from .classes import OBJECTS
+from .classes import DETECTOR_CLASSES, TEAM_OBJECTS
+from .team.lane import TeamLane
 from .mission import Delivery
 
 
 class DeliveryDrive:
-    def __init__(self, engine, roads, start, pickup, dropoff, turn_seconds=.35):
+    def __init__(self, engine, roads, start, pickup, dropoff, turn_seconds=.35,
+                 detector_mode="final", lane_folder=None, rail_fallback=False, line_gain=.05):
         if not .1 <= turn_seconds <= .75:
             raise ValueError("轉向時間須介於 0.1 和 0.75 秒")
         if any(not node["marker"] for node in roads.nodes.values()):
@@ -23,13 +25,27 @@ class DeliveryDrive:
         self.mission = Delivery(roads, start, pickup, dropoff)
         self.lock = threading.Lock()
         self.turn_seconds = turn_seconds
-        self.detector = TrtYOLO11(engine, num_classes=len(OBJECTS))
-        self.lane = SteeringController({"max_dt": MAX_FRAME_AGE})
+        self.detector_mode = detector_mode
+        self.classes = DETECTOR_CLASSES[detector_mode]
+        self.team_lane = TeamLane(lane_folder) if lane_folder is not None else None
+        self.rail = None
+        if rail_fallback:
+            from .team.rail import RailCheck
+            self.rail = RailCheck()
+        if self.team_lane is None:
+            self.lane = SteeringController({"max_dt": MAX_FRAME_AGE})
+        else:
+            from .team.control import SteeringController as TeamSteering
+            self.lane = TeamSteering({"max_dt": MAX_FRAME_AGE, "kp": .12, "kd": .002,
+                                      "angle_alpha": .24, "sharp_inner": .055,
+                                      "line_margin": .15, "line_gain": line_gain})
+        self.detector = TrtYOLO11(engine, num_classes=len(self.classes))
         self.avoid = AvoidancePolicy(max_age=MAX_FRAME_AGE)
         self.actions = road.reset_actions()
         self.turn_deadline = 0
         self.edge = self.edge_started = None
         self.turn = None
+        self.cone_bypass_edge = None
         self.marker_pending = None
         self.marker_hits = 0
 
@@ -37,8 +53,21 @@ class DeliveryDrive:
         from .station import marker_id
 
         marker = marker_id(frame, min_fraction=.12)
-        center = road.lane_center(road.get_average_lines(frame, "project4_tape"))
+        if self.team_lane is None:
+            center = road.lane_center(road.get_average_lines(frame, "project4_tape"))
+        else:
+            from .team.guide import pressure
+            center = self.team_lane.predict(frame), pressure(frame, self.lane.config["line_margin"])
         boxes, scores, classes = self.detector.detect(frame, .05)
+        if self.rail is not None and not any(int(index) == 2 and score >= .40
+                                             for index, score in zip(classes, scores)):
+            hit = self.rail.check(frame, taken)
+            if hit:
+                height, width = frame.shape[:2]
+                box = np.asarray(hit["box"]) * [width, height, width, height]
+                boxes = np.concatenate((boxes, box[None, :]))
+                scores = np.append(scores, hit["confidence"])
+                classes = np.append(classes, 2)
         return taken, frame.shape[:2], marker, center, boxes, scores, classes
 
     def confirm(self, pickup):
@@ -65,10 +94,10 @@ class DeliveryDrive:
         for box, score, index in zip(boxes, scores, classes):
             if score < threshold:
                 continue
-            name = OBJECTS[int(index)]
+            name = self.classes[int(index)]
             if name == "unknown_sign" and road.sign_size(box, width, "longest") >= road.SIGN_SIZE_THRESHOLD:
                 unknown = True
-            if name.startswith("real_"):
+            if name.startswith("real_") or name in TEAM_OBJECTS[:4]:
                 signs.append((box, (0, 2, 1, 3)[int(index)]))
             elif name in ("cone", "vehicle"):
                 x1, y1, x2, y2 = box
@@ -112,7 +141,8 @@ class DeliveryDrive:
                 if box[3] >= .49 and box[2] > .38 and box[0] < .62]
         if any(name == "vehicle" for name, _, _ in near):
             return (0., 0.), "車輛占用行車走廊", False
-        if segment["zone"] == "green" and near:
+        green_cone = segment["zone"] == "green" and bool(near)
+        if green_cone:
             if station != mission.position:
                 return (0., 0.), "綠區角錐：未確認位於轉向節點", True
             status = mission.encounter("cone")
@@ -120,6 +150,14 @@ class DeliveryDrive:
                 return (0., 0.), status, True
             edge = tuple(mission.route[:2])
             segment = mission.roads.edges[edge]
+            self.cone_bypass_edge = edge
+        bypass_turning = (edge == self.cone_bypass_edge and
+                          (green_cone or (self.turn and now < self.turn_deadline)))
+        if self.detector_mode == "team" and not bypass_turning:
+            from .team.cone import cone_in_path
+            if any(name == "cone" and cone_in_path(box) for name, box, _ in hazards):
+                self.mission.halted = True
+                return (0., 0.), "角錐進入行車走廊，請停車確認", True
         if edge != self.edge:
             if station != mission.position:
                 return (0., 0.), "等待目前站點定位", False
@@ -135,15 +173,22 @@ class DeliveryDrive:
             factor = .7 if sign == "pedestrian" else 1.
             return wheel_values(self.turn, min(turning, .15) * factor, 0), self.turn, False
         self.turn, self.turn_deadline = None, 0
-        if center is None or not math.isfinite(center):
+        if center is None or (self.team_lane is None and not math.isfinite(center)):
             self.lane.reset()
             return (0., 0.), "未取得車道，保持停車", False
         self.lane.config["max_speed"] = power
         self.lane.config["min_speed"] = min(.08, power)
-        nominal_left, nominal_right, lane_status = self.lane.step(
-            (2 * center / road.WORK_WIDTH - 1, 2 * road.LOOKAHEAD_FRACTION - 1), now)
+        if self.team_lane is None:
+            point = (2 * center / road.WORK_WIDTH - 1, 2 * road.LOOKAHEAD_FRACTION - 1)
+            nominal_left, nominal_right, lane_status = self.lane.step(point, now)
+        else:
+            from .team.guide import guide_point
+            point = guide_point(self.lane, *center)
+            nominal_left, nominal_right, lane_status = self.lane.step(point, now)
         if lane_status != "ok":
             return (0., 0.), lane_status, False
+        if self.detector_mode == "team":
+            return (nominal_left * left, nominal_right * right), sign or "循線", False
         cones = [{"class_id": 4, "box": box, "confidence": score} for name, box, score in hazards if name == "cone"]
         self.avoid.confidence, self.avoid.turn_speed = threshold, min(turning, .15)
         a, b, status = self.avoid.step(cones, taken, now, (nominal_left, nominal_right))

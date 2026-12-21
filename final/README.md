@@ -71,3 +71,25 @@ python -m final.train --dataset /path/to/dataset --device 0 --epochs 30 --augmen
 3. 開啟 [Inference.ipynb](Inference.ipynb)，選地圖、引擎與取送貨站點。先架高車輪，確認畫面與起點標記，再勾選跑道淨空並啟動。起點標記未確認時車保持停止。
 4. 先低速校正轉向秒數。正常巡航依兩條車道線估算中點。固定角錐使用有逾時的避障，綠區需確認仍在地圖標定的轉向點才執行左轉。車輛占道或車道辨識失敗時保持停止。有效停車牌停 2 秒、平交道停 5 秒，行人減速，道路封閉鎖定停車。干擾圖卡略過，達門檻的未知路牌保持停車。
 5. 到取貨點和送貨點後分別按「已取貨」及「已卸貨」。影像、推論或瀏覽器心跳逾時會切掉馬達出力。
+
+### 選用隊友 Final ResNet v4
+
+在 `Inference.ipynb` 分別選「偵測模型」與「循線」。預設是 Final 八類模型和車道線中點。你可以單獨切換任一項。切換前先停止馬達。
+
+- **隊友 v4 五類**辨識停車、行人、平交道、道路封閉和角錐。一般路段的近距角錐會鎖定停車，綠區仍以地圖上的合法左轉處理。五類模型沒有干擾圖卡、未知牌和車輛類別。需要這三類時選 Final 八類。
+- **CoordConv 循線**會用模型的目標點控制轉向，可調「白線修正」出力。開啟前會用部署包的校驗照片驗證座標輸出。
+- **平交道樣板輔助**預設關閉。勾選後，當 YOLO 沒有信心達 0.40 的平交道框時，才檢查實拍樣板。樣板命中仍須通過路牌控制門檻。
+
+從 JetBot 的 repo 根目錄部署五類引擎，然後在 Notebook 重掃模型，選「隊友 v4 五類」和該引擎。
+
+```bash
+python -m final.deploy --detector team \
+  --onnx /path/to/final_resnet_v4/models/objects/best.onnx \
+  --engine final/runs/team_v4/objects.engine
+```
+
+要加上 CoordConv，將隊友的 `models/lane/` 放到 `final/runs/team_v4/lane/`，保留 `manifest.json` 和整個 `sanity/`。再放入隊友另外提供的 `best_steering_model_xy.pth`，並使用 JetBot 的 torch2trt 環境轉換。完成後按「重掃地圖與模型」。
+
+```bash
+python -c 'from project7.team.road_following.deploy import build_trt; print(build_trt("final/runs/team_v4/lane"))'
+```
