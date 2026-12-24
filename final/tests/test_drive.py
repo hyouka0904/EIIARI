@@ -189,3 +189,10 @@ class DriveTest(unittest.TestCase):
                                      ((-.1, .1), (-.1, .1)), ((0., 0.), (0., 0.))]:
                 command.return_value = wheels, 'ok', False
                 np.testing.assert_allclose(self.tick(1.)[0], expected)
+
+    def test_intervening_vehicle_frame_breaks_marker_streak(self):
+        self.tick(1., "A")
+        self.tick(1.1, None, "vehicle")
+        self.assertEqual(self.tick(1.2, "A")[0], (0., 0.))
+        self.assertIsNone(self.driver.edge)
+        self.assertGreater(self.tick(1.3, "A")[0][0], 0)

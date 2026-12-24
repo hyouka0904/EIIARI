@@ -18,7 +18,7 @@ JetBot Nano 的 Python 3.6 依賴由同一份檔案的版本條件選取。請�
 | Project 5 車輛偵測 | [資料、標註與訓練](project5/README.md) |
 | Project 6 路牌辨識與循線 | [操作與驗收](project6/README.md) |
 | Project 7 自主避障 | [採集、訓練與車端推論](project7/README.md) |
-| Final 智慧貨車 | [採集、訓練、地圖與 JetBot 取送貨](final/README.md) |
+| Final 智慧貨車 | [採集、訓練與 JetBot 賽道車控](final/README.md) |
 | JetBot Studio | [安裝與測試](studio/README.md) · [網頁教學](studio/tutorial.md) |
 
 

@@ -46,3 +46,14 @@ class LaneTest(unittest.TestCase):
             (folder/'photo.json').write_text(json.dumps(dict(session='B', target=[.5,.5])))
             train, val = split(root)
             self.assertEqual((len(train), len(val)), (1, 1))
+
+    def test_invalid_targets_never_become_training_samples(self):
+        from final.lane_dataset import samples
+        with TemporaryDirectory() as directory:
+            folder = Path(directory)
+            cv2.imwrite(str(folder / 'p.jpg'), np.zeros((80, 120, 3), np.uint8))
+            for target in (.5, [.5], [1.001, .5], [True, .5], [[.5], [.5]]):
+                with self.subTest(target=target):
+                    (folder / 'p.json').write_text(json.dumps(dict(target=target)))
+                    with self.assertRaisesRegex(ValueError, 'p.json'):
+                        samples(folder)
