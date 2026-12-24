@@ -217,3 +217,44 @@ class PanelTests(unittest.TestCase):
             panel.calibrate.click()
             engine.close.assert_called_once()
             self.assertIsNone(panel.calibrator)
+
+    def test_keyboard_without_javascript_and_stop_ignores_repeat(self):
+        ns = notebook("Capture")
+        with TemporaryDirectory() as tmp:
+            ns["CAPTURE"] = Path(tmp)
+            panel = ns["CapturePanel"]()
+            car = panel.car = Mock(active=False, error=None)
+            car.move.return_value = (.153, .15)
+            for code, key in (("KeyW", "w"), ("KeyA", "a"), ("KeyS", "s"), ("KeyD", "d"),
+                              ("ArrowUp", "ArrowUp"), ("ArrowDown", "ArrowDown"),
+                              ("ArrowLeft", "ArrowLeft"), ("ArrowRight", "ArrowRight")):
+                panel.keyboard(dict(type="keydown", code=code, key="Process"))
+                car.move.assert_called_with(key)
+                self.assertIn("左輪", panel.input_status.value)
+                panel.keyboard(dict(type="keyup", code=code))
+                car.move.assert_called_with(None)
+            panel.keyboard(dict(type="keydown", code="KeyW"))
+            panel.keyboard(dict(type="mouseleave"))
+            panel.keyboard(dict(type="keydown", code="KeyW", repeat=True))
+            car.move.assert_called_with(None)
+            panel.keyboard(dict(type="keydown", code="KeyW", ctrlKey=True))
+            car.move.assert_called_with(None)
+            panel.close()
+
+    def test_camera_buttons_follow_live_image(self):
+        ns = notebook("Capture")
+        with TemporaryDirectory() as tmp:
+            ns["CAPTURE"] = Path(tmp)
+            panel = ns["CapturePanel"]()
+            camera, image, buttons, directions = panel.view.children[:4]
+            self.assertIs(camera, panel.camera)
+            self.assertIs(image, panel.image)
+            self.assertEqual(buttons.children, (panel.open_button, panel.stop_button, panel.close_button))
+            self.assertIs(directions, panel.key_area)
+            panel.car = Mock(active=False, error=None)
+            panel.car.move.return_value = (.153, .15)
+            panel.keyboard(dict(type="keydown", code="KeyW"))
+            panel.keyboard(dict(type="keyup", code="KeyW"))
+            self.assertIn("已停止", panel.input_status.value)
+            self.assertIn("左輪 0.153", panel.input_status.value)
+            panel.close()

@@ -53,12 +53,18 @@ class Vehicle:
                 if not self._session.active:
                     self.robot.stop()
                 return
-            self.manual = KEYS[key]
             now = time.monotonic()
+            if self.preview is None or now - self.frame_at > MAX_FRAME_AGE:
+                self.manual = None
+                self.manual_until = 0
+                self.robot.stop()
+                return None
+            self.manual = KEYS[key]
             self.manual_until = now + LEASE
-            if now - self.frame_at <= MAX_FRAME_AGE:
-                power, _, _, trim, _ = self.controls
-                self.robot.set_motors(*wheel_values(self.manual, power, trim))
+            power, _, _, trim, _ = self.controls
+            wheels = wheel_values(self.manual, power, trim)
+            self.robot.set_motors(*wheels)
+            return wheels
 
     def start_auto(self, detector):
         with self._lock:
