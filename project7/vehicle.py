@@ -177,7 +177,7 @@ class Vehicle:
         return True
 
 
-def open_vehicle(source):
+def open_vehicle(source, width=320, height=240):
     # The Studio adapter loads Project 4's nonblocking, latest-frame camera sources.
     from studio.hardware import FakeRobot, open_robot
     from camera import open_camera
@@ -190,5 +190,6 @@ def open_vehicle(source):
         robot = TestRobot()
     else:
         robot = open_robot(allow_fake=False)[0]
-    camera = open_camera(source, width=320, height=240)
+    robot.stop()
+    camera = open_camera(source, width=width, height=height)
     return Vehicle(camera, robot)

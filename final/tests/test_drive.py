@@ -181,3 +181,11 @@ class DriveTest(unittest.TestCase):
                     observation = drive.observe(np.zeros((240, 320, 3), dtype=np.uint8), 1.)
                 self.assertEqual(observation[-1].tolist(), [OBJECTS.index(expected)])
                 detector.return_value.detect.assert_called_once()
+
+    def test_trim_only_reduces_forward_power(self):
+        self.driver.motor_trim = .02
+        with patch.object(self.driver, '_command') as command:
+            for wheels, expected in [((.15, .15), (.15, .147)),
+                                     ((-.1, .1), (-.1, .1)), ((0., 0.), (0., 0.))]:
+                command.return_value = wheels, 'ok', False
+                np.testing.assert_allclose(self.tick(1.)[0], expected)

@@ -18,7 +18,7 @@ from .mission import Delivery
 
 class DeliveryDrive:
     def __init__(self, engine, roads, start, pickup, dropoff, turn_seconds=.35,
-                 lane_folder=None, line_gain=.05, class_names=TEAM_OBJECTS):
+                 lane_folder=None, line_gain=.05, class_names=TEAM_OBJECTS, motor_trim=0.):
         if not .1 <= turn_seconds <= .75:
             raise ValueError("轉向時間須介於 0.1 和 0.75 秒")
         if any(not node["marker"] for node in roads.nodes.values()):
@@ -26,6 +26,9 @@ class DeliveryDrive:
         self.mission = Delivery(roads, start, pickup, dropoff)
         self.lock = threading.Lock()
         self.turn_seconds = turn_seconds
+        if not -.2 <= motor_trim <= .2:
+            raise ValueError("左右輪配平超出範圍")
+        self.motor_trim = motor_trim
         self.team_lane = TeamLane(lane_folder) if lane_folder is not None else None
         from .team.rail import RailCheck
         self.rail = RailCheck()
@@ -33,8 +36,8 @@ class DeliveryDrive:
             self.lane = SteeringController({"max_dt": MAX_FRAME_AGE})
         else:
             from .team.control import SteeringController as TeamSteering
-            self.lane = TeamSteering({"max_dt": MAX_FRAME_AGE, "kp": .12, "kd": .002,
-                                      "angle_alpha": .24, "sharp_inner": .055,
+            self.lane = TeamSteering({"max_dt": MAX_FRAME_AGE, "kp": .10, "kd": .015, "bias": .005,
+                                      "angle_alpha": .24, "sharp_inner": .04,
                                       "line_margin": .15, "line_gain": line_gain})
         names = canonical_labels(class_names)
         self.output_ids = np.asarray([OBJECTS.index(name) for name in names], dtype=np.int32)
@@ -129,6 +132,10 @@ class DeliveryDrive:
             elif self.avoid.turn:
                 # The lane controller did not drive the wheels during avoidance.
                 self.lane.reset()
+            if min(wheels) > 0:
+                left, right = wheels
+                wheels = (left * (1 + min(0., self.motor_trim)),
+                          right * (1 - max(0., self.motor_trim)))
             return wheels, status, fault
 
     def _command(self, observation, now, power, threshold, turning):
